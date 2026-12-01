@@ -41,7 +41,6 @@ Try WildDet3D directly in your browser:
 |---|---|---|
 | iPhone | Real-time on-device 3D detection | [demo/iphone/README.md](../demo/iphone/README.md) |
 | Meta Quest | 3D detection in AR/VR | [demo/meta_quest/README.md](../demo/meta_quest/README.md) |
-| Meta Glasses | Wearable 3D perception | [demo/meta_glasses/README.md](../demo/meta_glasses/README.md) |
 | Robotics | 3D perception for manipulation | [demo/robotics/README.md](../demo/robotics/README.md) |
 | VLM Integration | Combine with vision-language models | [demo/vlm/README.md](../demo/vlm/README.md) |
 
