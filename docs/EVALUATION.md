@@ -134,7 +134,7 @@ These aren't checked into the repo; grab them from HuggingFace before running th
 ```bash
 mkdir -p data/in_the_wild/annotations
 # In-the-Wild v3 val
-wget https://huggingface.co/datasets/allenai/WildDet3D-Data/resolve/main/annotations/InTheWild_v3_val.json \
+wget https://huggingface.co/datasets/allenai/WildDet3D-Bench/resolve/main/annotations/InTheWild_v3_val.json \
     -O data/in_the_wild/annotations/InTheWild_v3_val.json
 
 # Stereo4D val + test
