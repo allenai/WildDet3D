@@ -175,7 +175,8 @@ Only the images have a redistributable source (COCO / LVIS / Objects365 / V3Det)
 
 | Subset | Source |
 |---|---|
-| ITW train (human + synthetic) + val + test annotations, depth | [`allenai/WildDet3D-Data`](https://huggingface.co/datasets/allenai/WildDet3D-Data) |
+| ITW train (human + synthetic) annotations, depth | [`allenai/WildDet3D-Data`](https://huggingface.co/datasets/allenai/WildDet3D-Data) |
+| ITW val annotations (`InTheWild_v3_val.json`) | [`allenai/WildDet3D-Bench`](https://huggingface.co/datasets/allenai/WildDet3D-Bench) |
 | Stereo4D-Bench evaluation images + annotations + depth | [`allenai/WildDet3D-Stereo4D-Bench-Images`](https://huggingface.co/datasets/allenai/WildDet3D-Stereo4D-Bench-Images) |
 
 After download, lay them out as `data/in_the_wild/{annotations,images}`. Originals for COCO / LVIS / Objects365 / V3Det images follow each upstream's own download instructions.

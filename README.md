@@ -389,7 +389,7 @@ results = model(images=..., intrinsics=..., input_texts=["chair", "table"], ...)
 
 ### WildDet3D-Bench
 
-Download the evaluation data from [allenai/WildDet3D-Data](https://huggingface.co/datasets/allenai/WildDet3D-Data) (including `InTheWild_v3_val.json` which the eval configs expect at `data/in_the_wild/annotations/`). Evaluate using the [vis4d](https://github.com/SysCV/vis4d) framework:
+Download the evaluation data from [allenai/WildDet3D-Bench](https://huggingface.co/datasets/allenai/WildDet3D-Bench) (including `annotations/InTheWild_v3_val.json` which the eval configs expect at `data/in_the_wild/annotations/`). Evaluate using the [vis4d](https://github.com/SysCV/vis4d) framework:
 
 Third-party image data for WildDet3D, only for personal/academic use, do not redistribute! [download here](https://huggingface.co/collections/weikaih/wilddet3d-images).
 
