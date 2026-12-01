@@ -115,6 +115,8 @@ Only the `training` split is used (val is not wired into any stage). Waymo redis
 #    and `gcloud auth`). OUTPUT_ROOT env var defaults to data/waymo_v2.
 bash scripts/data_prep/waymo/download_waymo_v2_lidar.sh
 bash scripts/data_prep/waymo/download_waymo_v2_lidar_camera_projection.sh
+# Calibration + poses, needed to convert LiDAR range to camera z-depth.
+bash scripts/data_prep/waymo/download_waymo_v2_calib_pose.sh
 
 # 2. Extract frames + build Omni3D JSON (every 5th frame -> 2Hz from 10Hz).
 python scripts/data_prep/waymo/convert_waymo_v2_to_omni3d.py \
