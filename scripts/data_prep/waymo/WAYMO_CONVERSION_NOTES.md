@@ -15,6 +15,8 @@ gcloud auth login
 # OUTPUT_ROOT env var defaults to data/waymo_v2.
 bash scripts/data_prep/waymo/download_waymo_v2_lidar.sh
 bash scripts/data_prep/waymo/download_waymo_v2_lidar_camera_projection.sh
+# Calibration + poses, needed to convert LiDAR range to camera z-depth.
+bash scripts/data_prep/waymo/download_waymo_v2_calib_pose.sh
 ```
 
 ## Convert
@@ -47,3 +49,9 @@ data/waymo/
 ```
 
 Stage 2 training picks up the two HDF5 files automatically via `HDF5Backend`.
+
+## Depth convention (issue #24)
+
+`generate_waymo_depth_maps.py` writes **camera z-depth** (distance along the FRONT camera's optical axis), matching the pinhole intrinsics and the 3D boxes in `Waymo_train.json`. Each LiDAR range-image pixel is converted to a 3D point (same math as `waymo_open_dataset.v2.perception.utils.lidar_utils.convert_range_image_to_cartesian`, including the TOP-LiDAR per-pixel pose), moved to the camera frame, and its forward coordinate is stored.
+
+Earlier versions of the script stored channel 0 of the range image directly, i.e. the Euclidean range from the LiDAR origin. That over-estimates depth away from the image centre (range / z ~= 1 / cos(angle to the optical axis), up to ~10-15% at the borders of the FRONT camera) and also ignores the LiDAR-to-camera offset. Depth maps generated with an earlier version should be regenerated; `--depth_type range` reproduces the old behaviour if needed for comparison.
