@@ -4,7 +4,9 @@ Provides a simple forward() interface for WildDet3D inference:
 
 Supports three prompt types with 5-mode text labels:
 - Text prompt: input_texts=["chair", "table"]
-- Box prompt: input_boxes=[[x1, y1, x2, y2]] (pixel xyxy)
+- Box prompt: input_boxes=[[x1, y1, x2, y2]] (pixel xyxy, one box per
+  image) or input_boxes=[[[x1, y1, x2, y2], [x1, y1, x2, y2], ...]]
+  (several boxes per image)
 - Point prompt: input_points=[[(x, y, label), ...]] (pixel coords,
   label: 1=pos, 0=neg)
 
@@ -50,6 +52,14 @@ Example usage:
         input_boxes=[[100, 200, 300, 400]],
         prompt_text="geometric",
     )
+
+    # Several boxes on one image: one 3D box per input box
+    boxes, boxes3d, scores, class_ids, depth_maps = model(
+        ...,
+        input_boxes=[[[100, 200, 300, 400], [350, 120, 500, 380]]],
+        prompt_text="geometric",
+    )
+    # class_ids[0][k] is the index of the input box that produced row k.
 
     # Point prompt (works with any prompt_text)
     boxes, boxes3d, scores, class_ids, depth_maps = model(
@@ -107,6 +117,37 @@ def _orig_to_input_hw_point(
     return (x * padded_w / orig_w + pad_l, y * padded_h / orig_h + pad_t, label)
 
 
+def _normalize_box_prompts(
+    input_boxes: List, num_images: int
+) -> List[List[List[float]]]:
+    """Return box prompts as a per-image list of boxes.
+
+    Accepts the original one-box-per-image form ``[[x1, y1, x2, y2], ...]``
+    and the several-boxes-per-image form
+    ``[[[x1, y1, x2, y2], ...], ...]``.
+    """
+    if len(input_boxes) != num_images:
+        raise ValueError(
+            f"input_boxes has {len(input_boxes)} entries but there are "
+            f"{num_images} images; pass one entry per image. To prompt "
+            f"several boxes on one image use "
+            f"input_boxes=[[[x1, y1, x2, y2], [x1, y1, x2, y2], ...]]."
+        )
+    per_image = []
+    for entry in input_boxes:
+        entry = entry.tolist() if hasattr(entry, "tolist") else list(entry)
+        if len(entry) > 0 and isinstance(entry[0], (int, float)):
+            entry = [entry]  # single box for this image
+        boxes = [[float(v) for v in box] for box in entry]
+        for box in boxes:
+            if len(box) != 4:
+                raise ValueError(f"Box prompt must be [x1, y1, x2, y2], got {box}")
+        if not boxes:
+            raise ValueError("Each image needs at least one box prompt.")
+        per_image.append(boxes)
+    return per_image
+
+
 def _pairwise_iou(boxes_a: Tensor, boxes_b: Tensor) -> Tensor:
     """Pairwise 2D IoU in pixel xyxy. Returns (N_a, N_b)."""
     a_wh = (boxes_a[:, 2:] - boxes_a[:, :2]).clamp(min=0)
@@ -156,7 +197,7 @@ class WildDet3DPredictor(nn.Module):
         padding: List[Tuple[int, int, int, int]],
         # Prompt types (mutually exclusive)
         input_texts: Optional[List[str]] = None,
-        input_boxes: Optional[List[List[float]]] = None,
+        input_boxes: Optional[List] = None,
         input_points: Optional[
             List[List[Tuple[float, float, int]]]
         ] = None,
@@ -187,8 +228,13 @@ class WildDet3DPredictor(nn.Module):
             original_hw: List of original (H, W) tuples
             padding: List of (left, right, top, bottom) padding tuples
             input_texts: Text prompts (e.g., ["chair", "table"])
-            input_boxes: Box prompts per image, pixel xyxy
-                [[x1,y1,x2,y2], ...]
+            input_boxes: Box prompts per image, pixel xyxy in the
+                original image. Either one box per image
+                [[x1,y1,x2,y2], ...] or several boxes per image
+                [[[x1,y1,x2,y2], [x1,y1,x2,y2], ...], ...]. With
+                several boxes, each box is its own prompt and
+                class_ids holds the index of the box (counted over the
+                whole batch) that produced each output.
             input_points: Point prompts per image
                 [[(x,y,label), ...], ...]
             prompt_text: Text label for box/point prompts. Controls
@@ -215,11 +261,17 @@ class WildDet3DPredictor(nn.Module):
         # model's input_hw (resize + center pad) space so downstream
         # normalization and IoU-based filtering stay consistent with the
         # inverse rescale applied to the output boxes below.
+        # input_boxes_model[i] is the list of boxes for image i.
         input_boxes_model = None
         if input_boxes is not None:
             input_boxes_model = [
-                _orig_to_input_hw_box(box, original_hw[i], padding[i], (H, W))
-                for i, box in enumerate(input_boxes)
+                [
+                    _orig_to_input_hw_box(box, original_hw[i], padding[i], (H, W))
+                    for box in boxes_i
+                ]
+                for i, boxes_i in enumerate(
+                    _normalize_box_prompts(input_boxes, B)
+                )
             ]
         input_points_model = None
         if input_points is not None:
@@ -295,6 +347,14 @@ class WildDet3DPredictor(nn.Module):
         is_geometric = prompt_text.startswith("geometric")
         is_geometric_box = is_geometric and input_boxes is not None
         is_geometric_point = is_geometric and input_points is not None
+        # Global index of the first box prompt of each image (box prompts
+        # are numbered over the whole batch, image by image).
+        prompt_offsets = [0] * B
+        if input_boxes_model is not None:
+            for i in range(1, B):
+                prompt_offsets[i] = (
+                    prompt_offsets[i - 1] + len(input_boxes_model[i - 1])
+                )
 
         # Apply score threshold and rescale boxes to original size
         boxes_out = []
@@ -306,24 +366,39 @@ class WildDet3DPredictor(nn.Module):
 
         for i in range(B):
             if is_geometric_box:
-                # Top-10 by IoU with the i-th prompt box, then argmax score.
-                # If nothing overlaps the prompt at all, fall back to the
-                # overall argmax score so we still return something.
+                # One prediction per prompt box: among the proposals of
+                # that prompt (class id == global prompt index), take the
+                # top-10 by IoU with the prompt box, then argmax score.
+                # If nothing overlaps, fall back to the prompt's argmax
+                # score so every prompt box still gets a result.
                 # `boxes[i]` is still in input_hw pixel space here (rescale
                 # to original_hw happens below), so compare against the
                 # transformed prompt box, not the user-supplied original.
-                prompt_box = torch.tensor(
-                    input_boxes_model[i],
-                    dtype=torch.float32,
-                    device=scores[i].device,
+                picks = []
+                for k, pbox in enumerate(input_boxes_model[i]):
+                    cand = (
+                        class_ids[i] == prompt_offsets[i] + k
+                    ).nonzero(as_tuple=True)[0]
+                    if cand.numel() == 0:
+                        continue
+                    prompt_box = torch.tensor(
+                        pbox, dtype=torch.float32, device=scores[i].device
+                    )
+                    ious = _pairwise_iou(
+                        boxes[i][cand], prompt_box.unsqueeze(0)
+                    ).squeeze(-1)
+                    if ious.max() <= 0:
+                        sel = scores[i][cand].argmax()
+                    else:
+                        topk = min(10, ious.numel())
+                        _, topk_idx = ious.topk(topk)
+                        sel = topk_idx[scores[i][cand][topk_idx].argmax()]
+                    picks.append(cand[sel])
+                best = (
+                    torch.stack(picks)
+                    if picks
+                    else torch.zeros(0, dtype=torch.long, device=scores[i].device)
                 )
-                ious = _pairwise_iou(boxes[i], prompt_box.unsqueeze(0)).squeeze(-1)
-                if ious.max() <= 0:
-                    best = scores[i].argmax().unsqueeze(0)
-                else:
-                    topk = min(10, ious.numel())
-                    _, topk_idx = ious.topk(topk)
-                    best = topk_idx[scores[i][topk_idx].argmax()].unsqueeze(0)
                 img_scores = scores[i][best]
                 img_scores_2d = (
                     scores_2d[i][best]
@@ -492,7 +567,7 @@ class WildDet3DPredictor(nn.Module):
         self,
         images: Tensor,
         intrinsics: Tensor,
-        boxes_xyxy: List[List[float]],
+        boxes_xyxy: List[List[List[float]]],
         input_hw: Tuple[int, int],
         device: torch.device,
         text: str = "object",
@@ -500,17 +575,29 @@ class WildDet3DPredictor(nn.Module):
     ) -> WildDet3DInput:
         """Create batch for box prompts.
 
+        Every box is its own prompt. Prompts are numbered over the whole
+        batch (image 0's boxes first) and that number is used as the text
+        id, so the model's per-image output keeps each prompt's
+        predictions apart (per-class NMS, class_ids == prompt index).
+
         Args:
+            boxes_xyxy: Per-image lists of boxes in input_hw pixel xyxy.
             text: Text label for the prompt. Controls 5-mode behavior:
                 "visual" / "visual: car" for one-to-many matching,
                 "geometric" / "geometric: car" for one-to-one matching.
         """
         H, W = input_hw
-        n_prompts = len(boxes_xyxy)
+        img_ids = [
+            img_idx
+            for img_idx, boxes_i in enumerate(boxes_xyxy)
+            for _ in boxes_i
+        ]
+        flat_boxes = [box for boxes_i in boxes_xyxy for box in boxes_i]
+        n_prompts = len(flat_boxes)
 
         # Convert pixel xyxy to normalized cxcywh
         boxes_cxcywh = []
-        for box in boxes_xyxy:
+        for box in flat_boxes:
             x1, y1, x2, y2 = box
             cx = (x1 + x2) / 2 / W
             cy = (y1 + y2) / 2 / H
@@ -526,13 +613,13 @@ class WildDet3DPredictor(nn.Module):
         return WildDet3DInput(
             images=images,
             intrinsics=intrinsics,
-            img_ids=torch.zeros(
+            img_ids=torch.tensor(
+                img_ids, dtype=torch.long, device=device
+            ),
+            text_ids=torch.arange(
                 n_prompts, dtype=torch.long, device=device
             ),
-            text_ids=torch.zeros(
-                n_prompts, dtype=torch.long, device=device
-            ),
-            unique_texts=[text],
+            unique_texts=[text] * n_prompts,
             geo_boxes=geo_boxes,
             geo_boxes_mask=torch.zeros(
                 n_prompts, 1, dtype=torch.bool, device=device
