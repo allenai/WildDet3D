@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **This repository is no longer maintained.** WildDet3D now lives in
+> [**WildTrack3D**](https://github.com/weikaih04/wildtrack3d): new versions of WildDet3D (3D grounding and detection
+> in a single image, with the same prompt interface) are released and maintained there, together with 3D tracking in
+> video. Please use that repository for the latest code and models, and open new issues there. The code and weights
+> of the WildDet3D paper stay available here.
+
 <div align="center">
   <img src="assets/wilddet3d_banner.svg" alt="WildDet3D" width="800" style="margin-left:'auto' margin-right:'auto' display:'block'"/>
   <br>
